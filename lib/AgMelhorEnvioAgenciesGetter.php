@@ -6,8 +6,12 @@ class AgMelhorEnvioAgenciesGetter extends AgMelhorEnvioCommunicator
 {
 	public function get()
 	{
-		$response = $this->doRequest('GET', 'shipment/agencies');
-        $parsed_response = json_decode($response, false, 512, JSON_THROW_ON_ERROR);
+        $parsed_response = json_decode(
+            $this->doRequest('GET', 'shipment/agencies'),
+            false,
+            512,
+            JSON_THROW_ON_ERROR
+        );
 
         if (!is_array($parsed_response)) {
             if (is_object($parsed_response) && isset($parsed_response->data) && is_array($parsed_response->data)) {
@@ -17,9 +21,12 @@ class AgMelhorEnvioAgenciesGetter extends AgMelhorEnvioCommunicator
             }
         }
 
-        $return = array();
+        $return = [];
+        $companiesByData = [];
 
-        foreach ($parsed_response as $agency) {
+        // Release each decoded entry as its agency object is built.
+        while ($parsed_response) {
+            $agency = array_pop($parsed_response);
             if (!is_object($agency)) {
                 continue;
             }
@@ -50,7 +57,9 @@ class AgMelhorEnvioAgenciesGetter extends AgMelhorEnvioCommunicator
                     if (!is_object($company)) {
                         continue;
                     }
-                    $companies[] = (new AgMelhorEnvioCompany)
+                    // The directory repeats the same carrier metadata across thousands of agencies.
+                    $companyKey = serialize($company);
+                    $companiesByData[$companyKey] ??= (new AgMelhorEnvioCompany)
                         ->setId($company->id ?? null)
                         ->setName($company->name ?? null)
                         ->setHasGroupedVolumes($company->has_grouped_volumes ?? null)
@@ -59,6 +68,7 @@ class AgMelhorEnvioAgenciesGetter extends AgMelhorEnvioCommunicator
                         ->setPicture($company->picture ?? null)
                         ->setUseOwnContract($company->use_own_contract ?? null)
                         ->setBatchSize($company->batch_size ?? null);
+                    $companies[] = $companiesByData[$companyKey];
                 }
             }
 
@@ -75,6 +85,6 @@ class AgMelhorEnvioAgenciesGetter extends AgMelhorEnvioCommunicator
          	$return[] = $obj;
         }
 
-        return $return;
+        return array_reverse($return);
 	}
 }

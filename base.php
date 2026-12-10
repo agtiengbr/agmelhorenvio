@@ -127,7 +127,7 @@ class BaseAgMelhorEnvio extends AgCarrierModule
     {
         $this->name     = 'agmelhorenvio';
         $this->tab      = 'shipping_logistics';
-        $this->version  = '3.19.0';
+        $this->version  = '3.19.1';
         $this->author   = 'AGTI';
 
         $this->bootstrap = true;
