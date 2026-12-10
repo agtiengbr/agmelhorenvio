@@ -307,9 +307,15 @@ class AgMelhorEnvioGateway
 
     public static function getAgencies()
     {
-        $cache_file = _PS_MODULE_DIR_ . 'agmelhorenvio/cache/getAgencies';
+        // Cached agencies from earlier module versions do not contain service IDs.
+        $environment = self::$is_sandbox ? 'sandbox' : 'production';
+        $cache_file = _PS_MODULE_DIR_ . 'agmelhorenvio/cache/agencies-by-service-' . $environment;
         if (file_exists($cache_file) && filemtime($cache_file) > time() - 24 * 60 * 60) {
-            return unserialize(file_get_contents($cache_file));
+            // A partial or invalid cache entry can be refreshed from the agency directory.
+            $cachedAgencies = @unserialize(file_get_contents($cache_file));
+            if (is_array($cachedAgencies)) {
+                return $cachedAgencies;
+            }
         }
 
         $service = new AgMelhorEnvioAgenciesGetter(self::$is_sandbox);

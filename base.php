@@ -5,6 +5,16 @@ require_once _PS_MODULE_DIR_ . 'agcliente/lib/AgCarrierModule.php';
 
 class BaseAgMelhorEnvio extends AgCarrierModule
 {
+    private const POSTING_POINT_SERVICES = [
+        15 => ['company' => 9, 'label' => 'Azul Cargo · Expresso'],
+        16 => ['company' => 9, 'label' => 'Azul Cargo · e-commerce'],
+        22 => ['company' => 12, 'label' => 'Buslog · Rodoviário'],
+        31 => ['company' => 14, 'label' => 'Loggi · Express'],
+        34 => ['company' => 14, 'label' => 'Loggi · Loggi Ponto'],
+        33 => ['company' => 15, 'label' => 'J&T Express · Standard'],
+        36 => ['company' => 16, 'label' => 'iMile · Standard'],
+    ];
+
     protected $hooks = array(
         'displayBackOfficeHeader',
         'actionAdminControllerSetMedia',
@@ -117,7 +127,7 @@ class BaseAgMelhorEnvio extends AgCarrierModule
     {
         $this->name     = 'agmelhorenvio';
         $this->tab      = 'shipping_logistics';
-        $this->version  = '3.18.3';
+        $this->version  = '3.19.0';
         $this->author   = 'AGTI';
 
         $this->bootstrap = true;
@@ -767,8 +777,9 @@ class BaseAgMelhorEnvio extends AgCarrierModule
 
     protected function renderConfigShopDataTab()
     {
+        $submitted = Tools::isSubmit('agmelhorenvio-config-shop-data');
         //salvar configurações remetente
-        if (Tools::isSubmit('agmelhorenvio-config-shop-data')) {
+        if ($submitted) {
             AgMelhorEnvioConfiguration::setShopName(Tools::getValue('agmelhorenvio_shop_name'));
             AgMelhorEnvioConfiguration::setShopAddress(Tools::getValue('agmelhorenvio_shop_address'));
             AgMelhorEnvioConfiguration::setShopAddressNumber(Tools::getValue('agmelhorenvio_shop_address_number'));
@@ -814,10 +825,11 @@ class BaseAgMelhorEnvio extends AgCarrierModule
 
         $helper = $this->generateDefaultHelperForm();
 
-    // prepare agency arrays so they are defined even if gateway call fails
-    $agencies_jadlog = [];
-    $agencies_latam = [];
-    $agencies_total_express = [];
+        $agencies_jadlog = [];
+        $agencies_latam = [];
+        $agencies_total_express = [];
+        $agencyOptions = array_fill_keys(array_keys(self::POSTING_POINT_SERVICES), []);
+        $agencyLookupFailed = false;
 
         try {
             $agencies = AgMelhorEnvioGateway::getAgencies();
@@ -879,8 +891,9 @@ class BaseAgMelhorEnvio extends AgCarrierModule
                     $agency_text .= $agency->getAddress()->getAddress();
                 }
 
-                //verifica se é uma ag. jadlog
+                $companyIds = [];
                 foreach ($agency->getCompanies() as $company) {
+                    $companyIds[] = (int) $company->getId();
                     if ($company->getId() == 2) {
                         $agencies_jadlog[] = [
                             'id' => $agency->getId(),
@@ -902,8 +915,20 @@ class BaseAgMelhorEnvio extends AgCarrierModule
                         ];
                     }
                 }
+
+                $agencyId = (int) $agency->getId();
+                foreach ($agency->getServiceIds() as $serviceId) {
+                    $companyId = self::POSTING_POINT_SERVICES[$serviceId]['company'] ?? null;
+                    if ($agencyId > 0 && in_array($companyId, $companyIds, true)) {
+                        $agencyOptions[$serviceId][$agencyId] = ['id' => $agencyId, 'text' => $agency_text];
+                    }
+                }
             }
         } catch (Exception $e) {
+            $agencyLookupFailed = true;
+            if ($submitted) {
+                $this->context->controller->errors[] = 'Não foi possível consultar os pontos de postagem. Os pontos já salvos foram mantidos.';
+            }
             // fallback error entries for selects
             $agencies_jadlog[] = [
                 'id' => '-1',
@@ -1175,6 +1200,60 @@ class BaseAgMelhorEnvio extends AgCarrierModule
         $helper->fields_value['agmelhorenvio_agency_latam'] = AgMelhorEnvioConfiguration::getAgencyLatam();
         $helper->fields_value['agmelhorenvio_agency_total_express'] = AgMelhorEnvioConfiguration::getAgencyTotalExpress();
 
+        $savedAgencies = AgMelhorEnvioConfiguration::getServiceAgencies();
+        $updatedAgencies = $savedAgencies;
+        $invalidAgency = false;
+        if ($submitted && !$agencyLookupFailed) {
+            foreach (self::POSTING_POINT_SERVICES as $serviceId => $service) {
+                $field = 'agmelhorenvio_service_agency_' . $serviceId;
+                if (!Tools::getIsset($field)) {
+                    continue;
+                }
+                $selected = filter_var(Tools::getValue($field), FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+                $saved = (int) ($savedAgencies[$serviceId] ?? 0);
+                if ($selected === $saved) {
+                    continue;
+                }
+                if ($selected === false || ($selected > 0 && !isset($agencyOptions[$serviceId][$selected]))) {
+                    $this->context->controller->errors[] = 'Escolha um ponto de postagem disponível para ' . $service['label'] . '.';
+                    $invalidAgency = true;
+                } elseif ($selected === 0) {
+                    unset($updatedAgencies[$serviceId]);
+                } else {
+                    $updatedAgencies[$serviceId] = $selected;
+                }
+            }
+
+            if (!$invalidAgency && $updatedAgencies !== $savedAgencies) {
+                if (AgMelhorEnvioConfiguration::setServiceAgencies($updatedAgencies)) {
+                    $savedAgencies = $updatedAgencies;
+                } else {
+                    $this->context->controller->errors[] = 'Não foi possível salvar os pontos de postagem.';
+                }
+            }
+        }
+
+        foreach (self::POSTING_POINT_SERVICES as $serviceId => $service) {
+            $field = 'agmelhorenvio_service_agency_' . $serviceId;
+            $saved = (int) ($savedAgencies[$serviceId] ?? 0);
+            $options = [['id' => 0, 'text' => 'Sem ponto definido']];
+            if ($saved && !isset($agencyOptions[$serviceId][$saved])) {
+                $options[] = ['id' => $saved, 'text' => 'Ponto #' . $saved . ($agencyLookupFailed ? ' (consulta indisponível)' : ' (fora da lista atual)')];
+            }
+            $panels[0]['form']['input'][] = [
+                'label' => 'Ponto de postagem ' . $service['label'],
+                'name' => $field,
+                'type' => 'select',
+                'col' => 8,
+                'disabled' => $agencyLookupFailed,
+                'options' => [
+                    'id' => 'id',
+                    'name' => 'text',
+                    'query' => array_merge($options, array_values($agencyOptions[$serviceId])),
+                ],
+            ];
+            $helper->fields_value[$field] = $saved;
+        }
 
         return $helper->generateForm($panels);
     }
@@ -2211,6 +2290,32 @@ class BaseAgMelhorEnvio extends AgCarrierModule
         return false;
     }
 
+    protected function getLabelAgency(AgMelhorEnvioService $service, $originZipcode)
+    {
+        $serviceId = (int) $service->id_remote;
+        $defaultOrigin = !$originZipcode
+            || str_replace('-', '', $originZipcode) == str_replace('-', '', AgMelhorEnvioConfiguration::getShopAddressZipcode());
+
+        if ($serviceId === 3 || $serviceId === 4) {
+            return $defaultOrigin
+                ? AgMelhorEnvioConfiguration::getAgencyJadlog()
+                : (AgMelhorEnvioSellerDataZipcode::getByZipcode($originZipcode)->agency_jadlog ?? null);
+        }
+        if ($serviceId === 12) {
+            return $defaultOrigin
+                ? AgMelhorEnvioConfiguration::getAgencyLatam()
+                : (AgMelhorEnvioSellerDataZipcode::getByZipcode($originZipcode)->agency_latam ?? null);
+        }
+        if (stripos((string) $service->carrier_name, 'TOTAL EXPRESS') !== false) {
+            return AgMelhorEnvioConfiguration::getAgencyTotalExpress();
+        }
+        if ($defaultOrigin && isset(self::POSTING_POINT_SERVICES[$serviceId])) {
+            return AgMelhorEnvioConfiguration::getServiceAgencies()[$serviceId] ?? null;
+        }
+
+        return null;
+    }
+
     public function addLabelToCart($id_agmelhorenvio_label)
     {
         $instance = new AgMelhorEnvioLabel($id_agmelhorenvio_label);
@@ -2288,28 +2393,7 @@ class BaseAgMelhorEnvio extends AgCarrierModule
                 ->addPackage($instance->getRemotePackage());
 
 
-            //verifica se a agencia deve ser obtida da configuração padrão ou do produto
-            $is_total_express = stripos((string) $service->carrier_name, 'TOTAL EXPRESS') !== false;
-            if (!$instance->zipcode_origin || str_replace('-','',$instance->zipcode_origin) == str_replace('-','',AgMelhorEnvioConfiguration::getShopAddressZipcode())) {
-                if ($service->id_remote == 3 || $service->id_remote == 4) {
-                    $cart_item->setAgency(AgMelhorEnvioConfiguration::getAgencyJadlog());
-                } elseif ($service->id_remote == 12) {
-                    $cart_item->setAgency(AgMelhorEnvioConfiguration::getAgencyLatam());
-                } elseif ($is_total_express) {
-                    $cart_item->setAgency(AgMelhorEnvioConfiguration::getAgencyTotalExpress());
-                }
-            } else {
-                $sellerData = AgMelhorEnvioSellerDataZipcode::getByZipcode($instance->zipcode_origin);
-
-                if ($service->id_remote == 3 || $service->id_remote == 4) {
-                    $cart_item->setAgency($sellerData->agency_jadlog);
-                } elseif ($service->id_remote == 12) {
-                    $cart_item->setAgency($sellerData->agency_latam);
-                } elseif ($is_total_express) {
-                    // Atualmente só existe configuração global para Total Express
-                    $cart_item->setAgency(AgMelhorEnvioConfiguration::getAgencyTotalExpress());
-                }
-            }
+            $cart_item->setAgency($this->getLabelAgency($service, $instance->zipcode_origin));
 
             //opcionais do item
             $options = new AgMelhorEnvioRemoteOptions;

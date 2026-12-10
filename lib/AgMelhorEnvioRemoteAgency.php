@@ -11,6 +11,17 @@ class AgMelhorEnvioRemoteAgency
 	protected $status;
 	protected $email;
 	protected $address;
+    private array $serviceIds = [];
+
+    public function getServiceIds(): array
+    {
+        return $this->serviceIds;
+    }
+
+    public function setServiceIds(array $serviceIds): void
+    {
+        $this->serviceIds = $serviceIds;
+    }
 
 	public function setId($id)
 	{

@@ -7,13 +7,13 @@ class AgMelhorEnvioAgenciesGetter extends AgMelhorEnvioCommunicator
 	public function get()
 	{
 		$response = $this->doRequest('GET', 'shipment/agencies');
-        $parsed_response = json_decode($response);
+        $parsed_response = json_decode($response, false, 512, JSON_THROW_ON_ERROR);
 
         if (!is_array($parsed_response)) {
             if (is_object($parsed_response) && isset($parsed_response->data) && is_array($parsed_response->data)) {
                 $parsed_response = $parsed_response->data;
             } else {
-                return array();
+                throw new UnexpectedValueException('Resposta inválida ao consultar as agências do Melhor Envio.');
             }
         }
 
@@ -62,6 +62,15 @@ class AgMelhorEnvioAgenciesGetter extends AgMelhorEnvioCommunicator
                 }
             }
 
+            $serviceIds = [];
+            foreach ((array) ($agency->services ?? []) as $service) {
+                $id = is_object($service) ? ($service->id ?? $service->service_id ?? null) : $service;
+                $id = filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                if ($id !== false) {
+                    $serviceIds[] = $id;
+                }
+            }
+            $obj->setServiceIds($serviceIds);
 			$obj->setCompanies($companies);
          	$return[] = $obj;
         }

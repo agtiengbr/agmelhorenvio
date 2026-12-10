@@ -426,6 +426,18 @@ class AgMelhorEnvioConfiguration
         return self::$agency_total_express;
     }
 
+    public static function getServiceAgencies(): array
+    {
+        $agencies = json_decode((string) Configuration::get('AGMELHORENVIO_SERVICE_AGENCIES'), true);
+
+        return is_array($agencies) ? $agencies : [];
+    }
+
+    public static function setServiceAgencies(array $agencies): bool
+    {
+        return Configuration::updateValue('AGMELHORENVIO_SERVICE_AGENCIES', json_encode($agencies));
+    }
+
     /**
      * Set the value of agency_total_express
      *
